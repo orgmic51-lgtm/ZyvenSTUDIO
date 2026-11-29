@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZyvenStudio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#12101a;--panel:#1b1826;--line:#2c2740;--text:#ece9f6;--mute:#8d87a8;--accent:#8b6cff;--danger:#ff5d73;--ok:#4ade80}
+@media (prefers-color-scheme: light){:root{--bg:#f6f4fc;--panel:#fff;--line:#e0dbf0;--text:#1c1830;--mute:#6b6585}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:20px clamp(16px,4vw,48px);border-bottom:1px solid var(--line)}
+h1{font:700 26px "Space Grotesk",sans-serif;margin:0;letter-spacing:-.02em}
+h1 span{color:var(--accent)}
+main{max-width:920px;margin:0 auto;padding:28px clamp(16px,4vw,32px) 80px}
+input,button{font:inherit;color:inherit}
+input[type=text],input[type=password]{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 12px;min-width:0}
+input:focus-visible,button:focus-visible,label:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+button,.btn{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 16px;cursor:pointer;font-weight:500;display:inline-block}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+button.danger{background:transparent;border:1px solid var(--danger);color:var(--danger)}
+button:disabled{opacity:.5;cursor:wait}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.new{margin-bottom:28px}
+.new input[type=text]{flex:1;min-width:180px}
+.project{background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:16px;overflow:hidden}
+.ph{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 18px;border-bottom:1px solid var(--line)}
+.ph h2{font:700 18px "Space Grotesk",sans-serif;margin:0}
+.file{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 18px;border-top:1px solid var(--line)}
+.file:first-of-type{border-top:0}
+.file a{color:var(--text);text-decoration:none;word-break:break-all}
+.file a:hover{color:var(--accent)}
+.meta{color:var(--mute);font-size:13px;white-space:nowrap}
+.empty{padding:18px;color:var(--mute)}
+.drop{margin:14px 18px;border:1.5px dashed var(--line);border-radius:10px;padding:16px;text-align:center;color:var(--mute);cursor:pointer;transition:.15s}
+.drop.over{border-color:var(--accent);color:var(--text);background:#8b6cff14}
+.drop input{display:none}
+.bar{height:4px;background:var(--line);border-radius:2px;margin-top:8px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent)}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);padding:10px 18px;border-radius:8px;opacity:0;pointer-events:none;transition:.2s}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <h1>Zyven<span>Studio</span></h1>
+  <input type="password" id="pw" placeholder="Admin password" autocomplete="current-password" aria-label="Admin password">
+</header>
+<main>
+  <div class="row new">
+    <input type="text" id="newName" placeholder="New project name (e.g. ZyvenCore)" maxlength="60" aria-label="Project name">
+    <button id="create">Create project</button>
+  </div>
+  <div id="list"><p class="empty">Loading projects…</p></div>
+</main>
+<div id="toast" role="status"></div>
+
+<script type="module">
+import { upload } from "https://esm.sh/@vercel/blob@0.27.0/client";
+
+const $ = (s) => document.querySelector(s);
+const pw = $("#pw");
+pw.value = sessionStorage.getItem("zs_pw") || "";
+pw.addEventListener("input", () => sessionStorage.setItem("zs_pw", pw.value));
+
+let local = JSON.parse(sessionStorage.getItem("zs_local") || "[]"); // empty projects not yet on server
+const saveLocal = () => sessionStorage.setItem("zs_local", JSON.stringify(local));
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2800);
+}
+const clean = (s) => s.trim().replace(/[^a-zA-Z0-9 _.-]/g, "").replace(/\s+/g, "-").slice(0, 60);
+const fmt = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function load() {
+  try {
+    const r = await fetch("/api/projects");
+    const { projects, error } = await r.json();
+    if (error) throw new Error(error);
+    local = local.filter((n) => !projects[n]); saveLocal();
+    local.forEach((n) => (projects[n] = []));
+    render(projects);
+  } catch (e) {
+    $("#list").innerHTML = `<p class="empty">Couldn't load projects: ${esc(e.message)}. Check that Vercel Blob is connected.</p>`;
+  }
+}
+
+function render(projects) {
+  const names = Object.keys(projects).sort();
+  if (!names.length) { $("#list").innerHTML = `<p class="empty">No projects yet. Create one above to start uploading plugins.</p>`; return; }
+  $("#list").innerHTML = names.map((n) => `
+    <section class="project" data-p="${esc(n)}">
+      <div class="ph"><h2>${esc(n)}</h2><button class="danger" data-delproject>Delete project</button></div>
+      ${projects[n].length ? projects[n].map((f) => `
+        <div class="file">
+          <a href="${esc(f.url)}" download>${esc(f.name)}</a>
+          <span class="row"><span class="meta">${fmt(f.size)}</span>
+          <button class="ghost" data-delfile="${esc(f.url)}">Delete</button></span>
+        </div>`).join("") : `<p class="empty">No files yet.</p>`}
+      <label class="drop" data-drop>
+        <input type="file" multiple>
+        Drop a .jar or any file here, or tap to choose
+        <div class="bar" hidden><i></i></div>
+      </label>
+    </section>`).join("");
+}
+
+async function api(body) {
+  const r = await fetch("/api/projects", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: pw.value, ...body }) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || "Request failed");
+}
+
+async function uploadFiles(project, files, drop) {
+  if (!pw.value) return toast("Enter the admin password first");
+  const bar = drop.querySelector(".bar"), fill = bar.firstElementChild;
+  bar.hidden = false;
+  try {
+    for (const f of files) {
+      await upload(`projects/${project}/${f.name}`, f, {
+        access: "public", handleUploadUrl: "/api/upload", clientPayload: pw.value, multipart: f.size > 8e6,
+        onUploadProgress: ({ percentage }) => (fill.style.width = percentage + "%"),
+      });
+    }
+    toast(`Uploaded ${files.length} file${files.length > 1 ? "s" : ""}`);
+  } catch (e) { toast("Upload failed: " + e.message); }
+  load();
+}
+
+$("#create").onclick = () => {
+  const n = clean($("#newName").value);
+  if (!n) return toast("Enter a project name");
+  if (!local.includes(n)) local.push(n);
+  saveLocal(); $("#newName").value = ""; load();
+};
+
+const list = $("#list");
+list.addEventListener("click", async (e) => {
+  const proj = e.target.closest("[data-p]")?.dataset.p;
+  try {
+    if (e.target.matches("[data-delproject]")) {
+      if (!confirm(`Delete "${proj}" and all its files? This can't be undone.`)) return;
+      await api({ project: proj }); local = local.filter((x) => x !== proj); saveLocal();
+      toast("Project deleted"); load();
+    } else if (e.target.dataset.delfile) {
+      if (!confirm("Delete this file?")) return;
+      await api({ fileUrl: e.target.dataset.delfile }); toast("File deleted"); load();
+    }
+  } catch (err) { toast(err.message); }
+});
+list.addEventListener("change", (e) => {
+  if (e.target.type === "file") uploadFiles(e.target.closest("[data-p]").dataset.p, [...e.target.files], e.target.closest(".drop"));
+});
+list.addEventListener("dragover", (e) => { const d = e.target.closest("[data-drop]"); if (d) { e.preventDefault(); d.classList.add("over"); } });
+list.addEventListener("dragleave", (e) => e.target.closest("[data-drop]")?.classList.remove("over"));
+list.addEventListener("drop", (e) => {
+  const d = e.target.closest("[data-drop]"); if (!d) return;
+  e.preventDefault(); d.classList.remove("over");
+  uploadFiles(d.closest("[data-p]").dataset.p, [...e.dataTransfer.files], d);
+});
+
+load();
+</script>
+</body>
+</html>
